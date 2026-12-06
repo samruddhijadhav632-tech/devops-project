@@ -3,20 +3,17 @@ pipeline {
     agent any
 
     environment {
-        DOCKER_USER = "samruddhi362"
-        BACKEND_IMAGE = "${DOCKER_USER}/student-task-backend"
+        DOCKER_USER    = "samruddhi362"
+        BACKEND_IMAGE  = "${DOCKER_USER}/student-task-backend"
         FRONTEND_IMAGE = "${DOCKER_USER}/student-task-frontend"
-        // Generates v1.0.0 on build #1, v1.0.1 on build #2, v1.0.2 on build #3, etc.
-        IMAGE_TAG = "v1.0.${BUILD_NUMBER.toInteger() - 1}"
+        // v1.0.1 on build #1, v1.0.2 on build #2, etc. (matches the Jenkins build number)
+        IMAGE_TAG      = "v1.0.${BUILD_NUMBER}"
     }
 
-    stages {
+    // The "Declarative: Checkout SCM" step runs automatically with agent any,
+    // so a separate Checkout stage is not needed.
 
-        stage("Checkout") {
-            steps {
-                checkout scm
-            }
-        }
+    stages {
 
         stage("Build Backend") {
             steps {
@@ -55,7 +52,13 @@ pipeline {
 
         stage("Update K8s Manifests") {
             steps {
-                withCredentials([usernamePassword(credentialsId: "Github-cred", usernameVariable: "GIT_USER", passwordVariable: "GIT_PASS")]) {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: "Github-cred",
+                        usernameVariable: "GIT_USER",
+                        passwordVariable: "GIT_PASS"
+                    )
+                ]) {
                     sh """
                     sed -i "s|${BACKEND_IMAGE}:.*|${BACKEND_IMAGE}:${IMAGE_TAG}|g" k8s/backend-deployment.yaml
                     sed -i "s|${FRONTEND_IMAGE}:.*|${FRONTEND_IMAGE}:${IMAGE_TAG}|g" k8s/frontend-deployment.yaml
@@ -64,8 +67,14 @@ pipeline {
                     git config user.name "samruddhijadhav632-tech"
                     git checkout -B main
                     git add k8s/backend-deployment.yaml k8s/frontend-deployment.yaml
-                    git commit -m "Update image to ${IMAGE_TAG}"
-                    git push https://\$GIT_USER:\$GIT_PASS@github.com/samruddhijadhav632-tech/devops-project.git main
+
+                    # Only commit and push if the manifests actually changed
+                    if git diff --cached --quiet; then
+                        echo "Manifests already at ${IMAGE_TAG}, nothing to commit"
+                    else
+                        git commit -m "Update image to ${IMAGE_TAG} [skip ci]"
+                        git push https://\$GIT_USER:\$GIT_PASS@github.com/samruddhijadhav632-tech/devops-project.git main
+                    fi
                     """
                 }
             }
