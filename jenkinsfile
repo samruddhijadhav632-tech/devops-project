@@ -1,0 +1,84 @@
+pipeline {
+
+agent any
+
+environment {
+DOCKER_USER = "samruddhi362"
+BACKEND_IMAGE = "${DOCKER_USER}/student-task-backend"
+FRONTEND_IMAGE = "${DOCKER_USER}/student-task-frontend"
+// Generates v1.0.0 on build #1, v1.0.1 on build #2, v1.0.2 on build #3, etc.
+IMAGE_TAG = "v1.0.${BUILD_NUMBER.toInteger() - 1}"
+}
+
+stages {
+
+stage("Checkout") {
+steps {
+checkout scm
+}
+}
+
+stage("Build Backend") {
+steps {
+sh """
+docker build -t ${BACKEND_IMAGE}:${IMAGE_TAG} backend
+"""
+}
+}
+
+stage("Build Frontend") {
+steps {
+sh """
+docker build -t ${FRONTEND_IMAGE}:${IMAGE_TAG} frontend
+"""
+}
+}
+
+stage("Push Images") {
+steps {
+withCredentials([
+usernamePassword(
+credentialsId: "dockerhub-cred",
+usernameVariable: "DOCKER_USERNAME",
+passwordVariable: "DOCKER_PASSWORD"
+)
+]) {
+sh """
+echo "\$DOCKER_PASSWORD" | docker login -u "\$DOCKER_USERNAME" --password-stdin
+
+docker push ${BACKEND_IMAGE}:${IMAGE_TAG}
+docker push ${FRONTEND_IMAGE}:${IMAGE_TAG}
+"""
+}
+}
+}
+
+stage("Update K8s Manifests") {
+steps {
+withCredentials([usernamePassword(credentialsId: "github-cred", usernameVariable: "GIT_USER", passwordVariable: "GIT_PASS")]) {
+sh """
+sed -i "s|${BACKEND_IMAGE}:.*|${BACKEND_IMAGE}:${IMAGE_TAG}|g" k8s/backend-deployment.yaml
+sed -i "s|${FRONTEND_IMAGE}:.*|${FRONTEND_IMAGE}:${IMAGE_TAG}|g" k8s/frontend-deployment.yaml
+
+git config user.email "samruddhi.jadhav632@gmail.com"
+git config user.name "samruddhijadhav632-tech"
+git checkout -B main
+git add k8s/backend-deployment.yaml k8s/frontend-deployment.yaml
+git commit -m "Update image to ${IMAGE_TAG}"
+git push https://\$GIT_USER:\$GIT_PASS@github.com/samruddhijadhav632-tech/devops-project.git main
+"""
+}
+}
+}
+
+}
+
+post {
+success {
+echo "Images built, pushed, and K8s manifests patched to ${IMAGE_TAG}!"
+}
+failure {
+echo "Pipeline failed!"
+}
+}
+}
